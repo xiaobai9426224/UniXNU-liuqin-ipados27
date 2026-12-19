@@ -5,20 +5,18 @@ name = "liuqin"
 soc = "SM8475"
 soc_source = "sm8475"
 os_profile = "ipados-27.0.1-24A446"
-description = "Xiaomi Pad 6 Pro (liuqin, SM8475, 12GB/512GB)"
+description = "Xiaomi Pad 6 Pro (liuqin, SM8475, 8GB/256GB)"
 # Maps device package/ to tree/kits/sheng as required by build-sheng-source-storage.py.
 kit = "sheng"
 
 [userdata]
-# Measured on THIS unit: Xiaomi Pad 6 Pro (liuqin) 8GB RAM + 128GB UFS.
-# first_lba from the stock V14.0.9.0.TMYCNXM gpt_both0.bin LUN0 entry (parse-gpt.py,
-# CRC-verified); size from fastboot getvar partition-size:userdata = 0x1A72DF9000
-# (2026-12-08): last_lba = 0x2A1600 + 0x1A72DF9 - 1 = 0x1D143F8.
-# Cross-checked against the document97/iPadOS18 boot on this same unit, whose live
-# GPT read reported userdata=2a1600..1d143f8. The reference 512GB value was
-# 124212218 (0x76753FA); do not inherit it -- userdata is grow-to-end and per unit.
+# Measured on THIS unit (2026-12-20): Xiaomi Pad 6 Pro (liuqin) 8GB RAM + 256GB UFS.
+# first_lba from the standard liuqin LUN 0 GPT (userdata at 0x2A1600);
+# size from fastboot getvar partition-size:userdata = 0x383DDFB000:
+#   last_lba = 0x2A1600 + 0x383DDFB - 1 = 0x3ADF3FA (61731834).
+# userdata is grow-to-end and per unit; do not inherit other SKUs' values.
 first_lba = 2758144
-last_lba = 30491640
+last_lba = 61731834
 lba_bytes = 4096
 
 [components]
