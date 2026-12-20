@@ -185,21 +185,13 @@ panic_screen = false  # 12th-build CI: the 0xa37-byte panic screen overruns the
   # remaining 0xa30-byte padding by 7 bytes (stage1/2 probe caves eat the rest);
   # upstream main ships false too. -v + vc-text=1 give the early console instead.
 kernel_args = [
-  # 2026-12-13 (11th boot hung after the green handoff bar): restore the stage3
-  # debug + IPI args that upstream 33fc5de7 booted with and Build 91 dropped.
-  # ArmCpu.cpp: "ICC_SGI1R_EL1 generates nothing on this board" — SM8475 needs
-  # armcpu-spi-ipi=1, or secondary-CPU bring-up waits on IPIs that never arrive.
-  # -v/vc-text=1/serial=3/debug=0x14e put early output on screen; amfi and
-  # sheng-data-persist complete the stage3 set.
+  # 8GB full-RAM / full-perf build: 12GB-class perf+display args, 8GB fixes
+  # (no armcpu-spi-ipi, armcpu-edge=1, offline-hid-* for HID, gpu-power=9, cpufreq=4),
+  # data-reset=1 for the first boot with this build's new Data seed.
   "-v",
   "vc-text=1",
   "serial=3",
   "debug=0x14e",
-  "armcpu-spi-ipi=1",
-  "log=1",
-  "data-reset=1",
-  "amfi_get_out_of_my_way=1",
-  "sheng-data-persist=2",
   "kt_fixed_zones=120",
   "-no_slto_panic",
   "use_contiguous_hint=0",
@@ -218,31 +210,47 @@ kernel_args = [
   "offline-key-events=1",
   "aks=1",
   "aks-sls=3",
+  "offline-hid-input=1",
+  "offline-hid-home=1",
   "touch=4",
   "touch-hid=1",
-  # THIS UNIT: CSOT panel. d97 (same tablet) ran liuqin_touch_fw=1 = CSOT with working
-  # touch; the author's porting.toml fingerprints CSOT as pid=0x5973 vs Tianma pid=0x5974,
-  # and his own log shows pid=0x5974 on his Tianma unit. Mismatched firmware = left/right
-  # dual-cascade half-screen inversion (his findings note). touch-fw=0 = CSOT.
   "touch-fw=0",
   "buttons=1",
   "backlight=1",
+  "cpufreq=4",
+  "cpufreq-l3=1",
   "smp=1",
+  "dpu-scanout=0",
+  "gpu-power=9",
   "gpu-metal=1",
+  "gpu-dcvs=1",
+  "gpu-dcvs-min=5",
+  "gpu-dcvs-boost-ms=1200",
+  "thermal=1",
+  "thermal-level=1",
   "fb-gpu=1",
   "fb-bgra=1",
   "no-lc=1",
   "gpu-addon=1",
   "appsync=1",
+  "ci-mps=0",
+  "log=1",
   "usb=1",
   "adsp=2",
   "battery=1",
   "audio=5",
   "wifi=1",
   "bluetooth=1",
+  "log-bluetooth=0",
   "board-clock=3",
+  "vsync=120",
+  "vsync-fixed=1",
+  "ca-triple-buffer=1",
+  "ca-free-wakeup=1",
   "armcpu-self-ipi=1",
+  "armcpu-edge=1",
   "data-persist=2",
+  "data-reset=1",
   "disable-watchdogd=1",
   "lite=1",
 ]
@@ -316,6 +324,9 @@ chip_id = "8142"
 # earlier "32 GiB" was a parsing artifact (I read the adjacent "dram-size" name
 # bytes as the value). 32 GiB also violates DarwinWindowSizeValid (cap 0x200000000).
 owned_memory_size = "0x100000000"
+owned_memory_excluded_ranges = 64
+owned_memory_outside_ranges = 64
+owned_memory_outside_reserved = ["0x80000000:0x80000000"]
 # THIS UNIT (2026-12-12, round 5): back to the d97 layout that reached a desktop on
 # this very tablet. With packed=true DarwinBoot counts the seed's EXPANDED size in
 # the window head; even span=2GiB + 3GiB seed starved (head >= seed). packed=false
