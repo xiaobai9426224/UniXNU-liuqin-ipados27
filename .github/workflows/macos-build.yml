@@ -2,7 +2,7 @@ name: macOS iPadOS 27 Build (liuqin)
 
 # Builds the official arm64e iPadOS 27.0.1 (24A446) MH_FILESET prelinked XNU
 # kernel (Apple Clang + LTO), UniXNU EFI package, liuqinPkg UEFI firmware
-# (with v4 vendor_ramdisk FAT scanner), payload, and boot.img on macos-15-intel.
+# (with v4 vendor_ramdisk FAT scanner), payload, and boot.img on macos-26.
 
 on:
   workflow_dispatch:
@@ -15,6 +15,15 @@ on:
         options:
           - full
           - kernel
+      runner:
+        description: "GitHub-hosted macOS runner (macos-15-intel is the separate x64 pool; arm64 pools fail to acquire)"
+        required: false
+        default: "macos-15-intel"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-26
 
 permissions:
   contents: read
@@ -34,7 +43,7 @@ defaults:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.runner || 'macos-15-intel' }}
     timeout-minutes: 360
     env:
       UNIXNU_DEVICE: ${{ github.workspace }}/device
@@ -46,12 +55,35 @@ jobs:
           XCODE_DIR=$(ls -d /Applications/Xcode_26*.app/Contents/Developer /Applications/Xcode.app/Contents/Developer 2>/dev/null | sort -V | tail -1)
           echo "DEVELOPER_DIR=$XCODE_DIR" >> "$GITHUB_ENV"
           echo "Using DEVELOPER_DIR=$XCODE_DIR"
+          DEVELOPER_DIR="$XCODE_DIR" xcodebuild -version
+          DEVELOPER_DIR="$XCODE_DIR" xcrun --sdk iphoneos --show-sdk-version
+          DEVELOPER_DIR="$XCODE_DIR" xcrun clang --version
 
-      - name: Check out UniXNU-liuqin (device repo)
+      - name: Check out latest jcs66 UniXNU-liuqin (device repo)
         uses: actions/checkout@v4
         with:
+          repository: jcs66/UniXNU-liuqin-ipados27
+          ref: main
           path: device
           persist-credentials: false
+
+      - name: Apply 8GB/128GB board configuration
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('device/board.toml')
+          t = p.read_text()
+          assert 'last_lba = 61731834' in t
+          t = t.replace('last_lba = 61731834', 'last_lba = 30491642')
+          assert 'data_gib = 200' in t
+          t = t.replace('data_gib = 200', 'data_gib = 80')
+          assert '"touch-fw=1"' in t
+          t = t.replace('"touch-fw=1"', '"touch-fw=0"')
+          t = t.replace('8GB/256GB', '8GB/128GB')
+          p.write_text(t)
+          print('patched board.toml for 8GB/128GB')
+          PY
+          grep -nE '^description|^last_lba|^data_gib|touch-fw=' device/board.toml
 
       - name: Stage vendored SM8475 SoC repository
         run: |
@@ -75,6 +107,10 @@ jobs:
           for patch in ../device/patches/unixnu/*.patch; do
             echo "Applying $(basename "$patch")"
             git apply "$patch"
+          done
+          for patch in "${{ github.workspace }}/device/patches/adrenometal/"*.patch; do
+            echo "Applying AdrenoMetal $(basename "$patch")"
+            git -C drivers/AdrenoMetal apply "$patch"
           done
 
       - name: Check out UniXNU/uefi-sheng
@@ -164,22 +200,23 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: UniXNU/build/liuqin-data.dbr
-          key: liuqin-data-seed-v4-board-${{ hashFiles('device/board.toml') }}-24A446
+          # Keyed by the seed's size: --gib 440 built a 440 GiB Data container for the
+          # 512 GB unit. The 256 GB unit's userdata is 224.967 GiB, so the seed is
+          # rebuilt at 200 GiB and must not reuse the old cache entry.
+          key: liuqin-data-seed-v2-80g-24A446
 
       - name: Prepare Data seed (--skip-setup)
         id: data
         working-directory: UniXNU
         run: |
-          GIB=$(python3 -c "import tomllib;print(tomllib.load(open('../device/board.toml','rb'))['payload']['runtime']['data_gib'])")
-          echo "Data seed size: ${GIB} GiB (board.toml [payload.runtime] data_gib)"
           if [ ! -f build/liuqin-data.dbr ]; then
             os_image=$(./unixnu ipsw fetch OS -D ../device | tail -1)
             python3 ../device/scripts/build-liuqin-data-seed.py \
               --unixnu . --os-image "$os_image" \
-              --output build/liuqin-data.dbr --gib "$GIB" --build 24A446 --skip-setup
+              --output build/liuqin-data.dbr --gib 80 --build 24A446 --skip-setup
           else
             python3 ../device/scripts/build-liuqin-data-seed.py \
-              --unixnu . --output build/liuqin-data.dbr --gib "$GIB" --build 24A446 \
+              --unixnu . --output build/liuqin-data.dbr --gib 80 --build 24A446 \
               --skip-setup --if-missing
           fi
 
@@ -209,7 +246,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: UniXNU/build/liuqin-data.dbr
-          key: liuqin-data-seed-v4-board-${{ hashFiles('device/board.toml') }}-24A446
+          key: liuqin-data-seed-v2-80g-24A446
 
       - name: Build liuqin.dtb
         id: dtb
@@ -219,11 +256,17 @@ jobs:
       - name: Fetch Ath12kWifi shared ABI & Linux v7.0.14 ath11k/MHI/QMI sources
         id: wifi-src
         run: |
-          git clone --depth 1 https://github.com/UniXNU/Ath12kWifi.git ath12k-shared
-          # Pinned 2026-12-12: upstream added nw_board.pci_mrrs and broke the aggregate
-          # init in LiuqinWifiPlatform.cpp (fixed in 9b8cddd); bump deliberately.
-          git -C ath12k-shared fetch --depth 1 origin 1846d2db2bc0adba9ce5a3de7283a958544ef94c
-          git -C ath12k-shared checkout 1846d2db2bc0adba9ce5a3de7283a958544ef94c
+          # Pinned: UniXNU/Ath12kWifi is a moving ABI that this board's
+          # drivers/LiuqinWifi/LiuqinWifiPlatform.cpp implements against by struct
+          # layout. 61c3fac122cc (2026-11-27) is the commit the board's verified
+          # Build 73/91 images were built from; a42666a (2026-12-07) added
+          # nw_board.pci_mrrs, which turns this board's 10-field initializer into a
+          # -Werror,-Wmissing-field-initializers error. Move this pin only together
+          # with the matching initializer change in LiuqinWifiPlatform.cpp.
+          git init --quiet ath12k-shared
+          git -C ath12k-shared remote add origin https://github.com/UniXNU/Ath12kWifi.git
+          git -C ath12k-shared fetch --quiet --depth 1 origin 61c3fac122ccfdc54c4adc70eae93c545918928c
+          git -C ath12k-shared checkout --quiet FETCH_HEAD
           git clone --depth 1 --branch v7.0.14 --filter=blob:none --sparse https://github.com/gregkh/linux.git linux-ath11k
           git -C linux-ath11k sparse-checkout set \
             drivers/net/wireless/ath \
@@ -242,7 +285,14 @@ jobs:
         env:
           LIUQIN_ATH12K_SHARED: ${{ github.workspace }}/ath12k-shared
           LIUQIN_LINUX_ATH11K: ${{ github.workspace }}/linux-ath11k
-        run: ./unixnu build kernel -D ../device
+        run: |
+          CNT=$(echo | xcrun --sdk iphoneos clang -arch arm64e -dM -E -x c /dev/null | grep -c '__ARM_ARCH_8_2__' || true)
+          echo "clang arm64e __ARM_ARCH_8_2__ count: $CNT"
+          if [ "$CNT" = "0" ]; then
+            export XNU_EXTRA_CFLAGS="-Wno-reserved-identifier -Wno-pre-c11-compat -Wno-missing-designated-field-initializers -Wno-suggest-override -Wno-unnecessary-virtual-specifier -Wno-suggest-destructor-override -Wno-ms-bitfield-padding -D__ARM_ARCH_8_2__=1 -D__ARM_ARCH_8_3__=1 -D__ARM_ARCH_8_4__=1 -D__ARM_ARCH_8_5__=1"
+            echo "XNU_EXTRA_CFLAGS=$XNU_EXTRA_CFLAGS"
+          fi
+          ./unixnu build kernel -D ../device
 
       - name: Prelink mapping summary
         if: always() && steps.kernel.outcome != 'skipped'
